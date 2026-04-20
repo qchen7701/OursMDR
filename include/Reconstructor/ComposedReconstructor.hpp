@@ -25,6 +25,8 @@ namespace MDR {
         }
         // reconstruct data from encoded streams
         T * reconstruct(double tolerance, int max_level=-1){
+            Timer retrieval_timer;
+            Timer compute_timer;
             // Timer timer;
             // timer.start();
             std::vector<std::vector<double>> level_abs_errors;
@@ -51,7 +53,12 @@ namespace MDR {
 
             // timer.start();
             auto prev_level_num_bitplanes(level_num_bitplanes);
-            if(max_level == -1 || (max_level >= level_num_bitplanes.size())){
+            retrieval_timer.start();
+            if(!reorganized_order.empty()){
+                auto retrieve_sizes = interpret_reorganized_retrieve_size(tolerance, prev_level_num_bitplanes);
+                level_components = retriever.retrieve_level_components(level_sizes, retrieve_sizes, prev_level_num_bitplanes, level_num_bitplanes);
+            }
+            else if(max_level == -1 || (max_level >= level_num_bitplanes.size())){
                 auto retrieve_sizes = interpreter.interpret_retrieve_size(level_sizes, level_errors, tolerance, level_num_bitplanes);
                 // retrieve data
                 level_components = retriever.retrieve_level_components(level_sizes, retrieve_sizes, prev_level_num_bitplanes, level_num_bitplanes);                
@@ -72,6 +79,8 @@ namespace MDR {
                     level_num_bitplanes[i] = tmp_level_num_bitplanes[i];
                 }
             }
+            retrieval_timer.end();
+            retrieval_timer.print("Retrieval");
             // check whether to reconstruct to full resolution
             int skipped_level = 0;
             for(int i=0; i<=target_level; i++){
@@ -87,7 +96,10 @@ namespace MDR {
             int reconstruct_level = target_level - skipped_level;
             // std::cout << "skipped_level = " << skipped_level << ", target_level = " << +target_level << std::endl;
 
+            compute_timer.start();
             bool success = reconstruct(reconstruct_level, prev_level_num_bitplanes);
+            compute_timer.end();
+            compute_timer.print("Compute");
             retriever.release();
             if(success){
                 current_level = reconstruct_level;
@@ -141,6 +153,13 @@ namespace MDR {
             deserialize(metadata_pos, num_levels, level_sizes);
             deserialize(metadata_pos, num_levels, stopping_indices);
             deserialize(metadata_pos, num_levels, level_num);
+            uint32_t total_components = 0;
+            for(const auto& sizes : level_sizes){
+                total_components += sizes.size();
+            }
+            deserialize(metadata_pos, total_components, reorganized_order);
+            deserialize(metadata_pos, total_components + 1, reorganized_prefix_errors);
+            deserialize(metadata_pos, total_components + 1, reorganized_prefix_bytes);
             level_num_bitplanes = std::vector<uint8_t>(num_levels, 0);
             strides = std::vector<uint32_t>(dimensions.size());
             uint32_t stride = 1;
@@ -175,6 +194,37 @@ namespace MDR {
             std::cout << "Retriever: "; retriever.print();
         }
     private:
+        std::vector<uint32_t> interpret_reorganized_retrieve_size(double tolerance, const std::vector<uint8_t>& prev_level_num_bitplanes){
+            std::vector<uint32_t> retrieve_sizes(level_sizes.size(), 0);
+            uint32_t target_component_count = 0;
+            while((target_component_count < reorganized_order.size()) && (reorganized_prefix_errors[target_component_count] >= tolerance)){
+                target_component_count ++;
+            }
+
+            const uint32_t prev_component_count = count_components(prev_level_num_bitplanes);
+            if(target_component_count < prev_component_count){
+                target_component_count = prev_component_count;
+            }
+            level_num_bitplanes = prev_level_num_bitplanes;
+            for(uint32_t i=prev_component_count; i<target_component_count; i++){
+                const uint8_t level = reorganized_order[i];
+                retrieve_sizes[level] += level_sizes[level][level_num_bitplanes[level]];
+                level_num_bitplanes[level] ++;
+            }
+            std::cout << "Requested tolerance = " << tolerance
+                      << ", estimated error = " << reorganized_prefix_errors[target_component_count]
+                      << ", prefix bytes = " << reorganized_prefix_bytes[target_component_count] << std::endl;
+            return retrieve_sizes;
+        }
+
+        uint32_t count_components(const std::vector<uint8_t>& level_num_bitplanes) const {
+            uint32_t total = 0;
+            for(const auto count : level_num_bitplanes){
+                total += count;
+            }
+            return total;
+        }
+
         bool reconstruct(uint8_t target_level, const std::vector<uint8_t>& prev_level_num_bitplanes, bool progressive=true){
             auto num_levels = level_num.size();
             auto level_dims = compute_level_dims(dimensions, num_levels - 1);
@@ -280,9 +330,11 @@ namespace MDR {
         std::vector<std::vector<uint32_t>> level_sizes;
         std::vector<uint32_t> level_num;
         std::vector<std::vector<double>> level_squared_errors;
+        std::vector<uint8_t> reorganized_order;
+        std::vector<double> reorganized_prefix_errors;
+        std::vector<uint32_t> reorganized_prefix_bytes;
         int current_level = -1;
         std::vector<uint32_t> strides;
     };
 }
 #endif
-

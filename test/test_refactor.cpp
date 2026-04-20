@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <cmath>
 #include <bitset>
+#include <string>
 #include "utils.hpp"
 #include "Refactor/Refactor.hpp"
 
@@ -30,6 +31,10 @@ void test(string filename, const vector<uint32_t>& dims, int target_level, int n
 }
 
 int main(int argc, char ** argv){
+    if(argc < 9){
+        cerr << "Usage: " << argv[0] << " <data_file> <num_level> <num_bitplanes> <num_dims> <dim0> ... <metadata_file> <num_output_files> <output_file_0> ... <output_file_n-1> <budget_0> ... <budget_n-2>" << endl;
+        return 1;
+    }
 
     int argv_id = 1;
     string filename = string(argv[argv_id ++]);
@@ -45,12 +50,34 @@ int main(int argc, char ** argv){
         dims[i] = atoi(argv[argv_id ++]);
     }
 
-    string metadata_file = "refactored_data/metadata.bin";
-    vector<string> files;
-    for(int i=0; i<=target_level; i++){
-        string filename = "refactored_data/level_" + to_string(i) + ".bin";
-        files.push_back(filename);
+    if(argv_id >= argc){
+        cerr << "Missing metadata file path." << endl;
+        return 1;
     }
+    string metadata_file = string(argv[argv_id ++]);
+    if(argv_id >= argc){
+        cerr << "Missing number of reordered output files." << endl;
+        return 1;
+    }
+    int num_output_files = atoi(argv[argv_id ++]);
+    if(num_output_files <= 0){
+        cerr << "num_output_files must be positive." << endl;
+        return 1;
+    }
+    if(argc - argv_id < 2 * num_output_files - 1){
+        cerr << "Not enough output file paths/budgets are provided." << endl;
+        return 1;
+    }
+    vector<string> reordered_files(num_output_files);
+    for(int i = 0; i < num_output_files; i++){
+        reordered_files[i] = string(argv[argv_id ++]);
+    }
+    vector<uint64_t> budgets;
+    budgets.reserve(max(0, num_output_files - 1));
+    for(int i = 0; i < num_output_files - 1; i++){
+        budgets.push_back(strtoull(argv[argv_id ++], NULL, 10));
+    }
+
     using T = float;
     using T_stream = uint32_t;
     if(num_bitplanes > 32){
@@ -69,7 +96,7 @@ int main(int argc, char ** argv){
     auto compressor = MDR::AdaptiveLevelCompressor(32);
     // auto compressor = MDR::NullLevelCompressor();
     auto collector = MDR::SquaredErrorCollector<T>();
-    auto writer = MDR::ConcatLevelFileWriter(metadata_file, files);
+    auto writer = MDR::ReorderedFileWriter(metadata_file, reordered_files, budgets, target_level + 1);
     // auto writer = MDR::HPSSFileWriter(metadata_file, files, 2048, 512 * 1024 * 1024);
 
     test<T>(filename, dims, target_level, num_bitplanes, decomposer, interleaver, encoder, compressor, collector, writer);

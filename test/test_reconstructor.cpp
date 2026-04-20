@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <cmath>
 #include <bitset>
+#include <string>
 #include "utils.hpp"
 #include "Reconstructor/Reconstructor.hpp"
 // #include "evaluate.hpp"
@@ -42,6 +43,10 @@ void test(string filename, const vector<double>& tolerance, Decomposer decompose
 }
 
 int main(int argc, char ** argv){
+    if(argc < 8){
+        cerr << "Usage: " << argv[0] << " <data_file> <error_mode> <num_tolerance> <tol_0> ... <tol_n-1> <s> <metadata_file> <num_input_files> <input_file_0> ... <input_file_n-1>" << endl;
+        return 1;
+    }
 
     int argv_id = 1;
     string filename = string(argv[argv_id ++]);
@@ -53,7 +58,29 @@ int main(int argc, char ** argv){
     }
     double s = atof(argv[argv_id ++]);
 
-    string metadata_file = "refactored_data/metadata.bin";
+    if(argv_id >= argc){
+        cerr << "Missing metadata file path." << endl;
+        return 1;
+    }
+    string metadata_file = string(argv[argv_id ++]);
+    if(argv_id >= argc){
+        cerr << "Missing number of reordered input files." << endl;
+        return 1;
+    }
+    int num_input_files = atoi(argv[argv_id ++]);
+    if(num_input_files <= 0){
+        cerr << "num_input_files must be positive." << endl;
+        return 1;
+    }
+    if(argc - argv_id < num_input_files){
+        cerr << "Not enough reordered input file paths are provided." << endl;
+        return 1;
+    }
+    vector<string> reordered_files(num_input_files);
+    for(int i = 0; i < num_input_files; i++){
+        reordered_files[i] = string(argv[argv_id ++]);
+    }
+
     int num_levels = 0;
     int num_dims = 0;
     {
@@ -64,11 +91,6 @@ int main(int argc, char ** argv){
         num_dims = metadata[0];
         num_levels = metadata[num_dims * sizeof(uint32_t) + 1];
         cout << "number of dimension = " << num_dims << ", number of levels = " << num_levels << endl;
-    }
-    vector<string> files;
-    for(int i=0; i<num_levels; i++){
-        string filename = "refactored_data/level_" + to_string(i) + ".bin";
-        files.push_back(filename);
     }
 
     using T = float;
@@ -84,7 +106,7 @@ int main(int argc, char ** argv){
     // auto compressor = MDR::DefaultLevelCompressor();
     auto compressor = MDR::AdaptiveLevelCompressor(32);
     // auto compressor = MDR::NullLevelCompressor();
-    auto retriever = MDR::ConcatLevelFileRetriever(metadata_file, files);
+    auto retriever = MDR::ReorderedFileRetriever(metadata_file, reordered_files);
     switch(error_mode){
         case 1:{
             auto estimator = MDR::SNormErrorEstimator<T>(num_dims, num_levels - 1, s);

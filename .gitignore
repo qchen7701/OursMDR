@@ -1,0 +1,9 @@
+build/
+external/*/build/
+refactored_data/
+*.o
+*.a
+*.so
+*.out
+*.bin
+
